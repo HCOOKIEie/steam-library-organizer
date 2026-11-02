@@ -202,4 +202,10 @@
   });
   window.addEventListener('organizer-actions-updated', () => { el('open').disabled = isBusy(); });
   window.organizerArtwork = { open };
+  window.addEventListener('organizer-account-change', () => {
+    if (dialog.open) dialog.close();
+    state.data = null; state.game = null; state.plan = null; state.selected.clear(); state.results.clear(); state.reasons.clear();
+    for (const id of ['games', 'images', 'matches']) el(id).replaceChildren();
+    el('game-title').textContent = ''; el('status').textContent = ''; el('query').value = '';
+  });
 })();

@@ -93,11 +93,13 @@ def manager_fixture(empty=False):
                       for appid, game in sample_catalog(empty=empty).items()]}
 
 
-def preview_state(scenario: str, token: str) -> dict:
+def preview_state(scenario: str, token: str, steamid="76561198000000000") -> dict:
     total = 0 if scenario == "empty" else len(SAMPLE_GAMES)
     return {
         "demo": True, "steam_root": r"C:\Example\Steam",
-        "steamid64": "76561198000000000", "account_id": "example",
+        "steamid64": steamid, "account_id": steamid[-6:],
+        "accounts": [{"steamid64": "76561198000000000", "nickname": "示例主号"},
+                     {"steamid64": "76561198000000001", "nickname": "示例小号"}],
         "steam_running": scenario == "running", "appinfo_error": None,
         "scopes": {"library": total, "games": total, "all": total + bool(total)},
         "counts": {"library": total, "games": total, "all": total + bool(total),
@@ -136,7 +138,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if self.server.scenario == "error":
                 self.respond(400, {"error": "示例场景：没有找到 Steam 安装目录，请选择正确的安装位置。"})
             else:
-                self.respond(200, preview_state(self.server.scenario, self.server.token))
+                self.respond(200, preview_state(self.server.scenario, self.server.token, getattr(self.server, "account", "76561198000000000")))
             return
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                   "/local-games.css": ("local-games.css", "text/css"), "/local-games.js": ("local-games.js", "text/javascript"),
@@ -170,6 +172,19 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.valid_origin() or self.headers.get("X-Steam-Organizer-Token") != self.server.token:
             self.respond(403, {"error": "预览令牌无效"})
+            return
+        if urlparse(self.path).path == "/api/select-account":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 10000:
+                    raise ValueError("无效请求长度")
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict) or data.get("steamid64") not in {"76561198000000000", "76561198000000001"}:
+                    raise ValueError("示例账号无效")
+                self.server.account = data["steamid64"]
+                self.respond(200, preview_state(self.server.scenario, self.server.token, self.server.account))
+            except (ValueError, TypeError) as error:
+                self.respond(400, {"error": str(error)})
             return
         if urlparse(self.path).path == "/api/local-games/scan":
             self.respond(200, local_games_fixture())
@@ -243,7 +258,7 @@ def export_preview(destination: Path, scenario: str = "ready", appearance: str =
             group["sample"] = [catalog[appid]["name"] for appid in group["appids"][:6]]
         plans[scope] = groups
     fixtures = json.dumps({"state": preview_state(scenario, "offline-preview"), "plans": plans,
-                           "scenario": scenario, "local_games": local_games_fixture(), "manager": manager_fixture(scenario == "empty")}, ensure_ascii=False).replace("<", "\\u003c")
+                           "scenario": scenario, "local_games": local_games_fixture(), "manager": manager_fixture(scenario == "empty")}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     bridge = r"""<script>
 (() => {
   const fixture = FIXTURES;
@@ -251,6 +266,11 @@ def export_preview(destination: Path, scenario: str = "ready", appearance: str =
   window.pywebview = { api: {
     get_state: async () => {
       if (fixture.scenario === 'error') throw new Error('示例场景：没有找到 Steam 安装目录。');
+      return structuredClone(fixture.state);
+    },
+    select_account: async ({steamid64}) => {
+      if (!fixture.state.accounts.some(account => account.steamid64 === steamid64)) throw new Error('示例账号无效');
+      fixture.state.steamid64 = steamid64; fixture.state.account_id = steamid64.slice(-6);
       return structuredClone(fixture.state);
     },
     make_plan: async (config) => {

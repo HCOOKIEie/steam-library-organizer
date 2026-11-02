@@ -174,4 +174,8 @@
   el('back').addEventListener('click', back);
   el('confirm-action').addEventListener('click', commit);
   window.addEventListener('organizer-actions-updated', () => { el('open').disabled = isBusy(); });
+  window.addEventListener('organizer-account-change', () => {
+    if (dialog.open) dialog.close();
+    Object.assign(local, { candidates: [], selected: new Set(), names: {}, expanded: new Set(), plan: null, confirming: null }); el('search').value = ''; renderList();
+  });
 })();

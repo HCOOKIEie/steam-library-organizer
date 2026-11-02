@@ -84,6 +84,25 @@ class Organizer:
         self.selected = set()
         self.plans.clear()
 
+    def _clear_account_state(self) -> None:
+        self._clear_plans()
+        self.session_games = {}
+        self._local_games = None
+        self.game_manager.games.clear()
+        self.game_manager.account = None
+        self.game_manager.publish_plan = None
+        self.artwork.matches.clear()
+        self.artwork.plans.clear()
+
+    def set_account(self, steamid64: str) -> None:
+        """Validate first, then discard all state tied to the old account."""
+        if not isinstance(steamid64, str):
+            raise SteamError("Steam 账号格式无效")
+        replacement = SteamLibrary(self.library.root, self.library.language, steamid64=steamid64)
+        replacement.resolve_account()
+        self.library = replacement
+        self._clear_account_state()
+
     def set_steam_root(self, steam_root: str | Path) -> str:
         """Switch to a validated Steam install without retaining stale state."""
         root = validate_steam_root(steam_root)
@@ -96,8 +115,7 @@ class Organizer:
         # loginusers.vdf must leave the currently usable library untouched.
         replacement.resolve_account()
         self.library = replacement
-        self.session_games = {}
-        self._clear_plans()
+        self._clear_account_state()
         return str(root)
 
     @staticmethod
@@ -166,6 +184,7 @@ class Organizer:
             "steam_root": str(lib.root),
             "account_id": lib.account_id,
             "steamid64": lib.steamid64,
+            "accounts": lib.accounts(),
             "steam_running": running,
             "steam_check_error": steam_check_error,
             "appinfo_entries": len(appinfo),
@@ -214,7 +233,7 @@ class Organizer:
         language = (language or "schinese").strip()
         if language == self.library.language:
             return
-        replacement = SteamLibrary(self.library.root, language)
+        replacement = SteamLibrary(self.library.root, language, steamid64=self.library.steamid64)
         replacement.resolve_account()
         self.library = replacement
         self._clear_plans()
@@ -594,6 +613,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, ORGANIZER.local_games.undo())
                 elif route.startswith("/api/artwork/") and route.rsplit("/", 1)[-1] in {"load", "current", "search", "preview", "apply", "auto", "undo"}:
                     self._json(200, getattr(ORGANIZER.artwork, route.rsplit("/", 1)[-1])(payload))
+                elif route == "/api/select-account":
+                    ORGANIZER.set_account(payload.get("steamid64"))
+                    self._json(200, ORGANIZER.state(refresh_metadata=True))
                 elif route == "/api/plan":
                     ORGANIZER.set_language(payload.get("language") or "schinese")
                     modes = payload.get("modes") or []

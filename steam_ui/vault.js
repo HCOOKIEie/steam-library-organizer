@@ -126,20 +126,24 @@
     // Only public Steam cover URLs derived from real catalog app IDs. Failures
     // leave a deliberate typographic cover; no unrelated or generated artwork.
     if ($('demo-badge').hidden && game.source === 'Steam' && Number.isInteger(game.appid) && game.appid > 0 && images.get(game.id) !== false) {
+      const generation = requestId;
       const image = document.createElement('img'); image.alt = ''; image.draggable = false;
       image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
-      image.onload = () => { images.set(game.id, true); if (item.id === game.id) item.button.classList.add('has-cover'); };
+      image.onload = () => { if (generation !== requestId) return; images.set(game.id, true); if (item.id === game.id) item.button.classList.add('has-cover'); };
       image.onerror = async () => {
-        image.onerror = () => { images.set(game.id, false); image.remove(); };
+        if (generation !== requestId) return;
+        image.onerror = () => { if (generation === requestId) images.set(game.id, false); image.remove(); };
         try {
           let resolved = coverUrls.get(game.id);
           if (!resolved || resolved === true) {
             resolved = api('/api/library/cover', { ...identity, id: game.id }); coverUrls.set(game.id, resolved);
           }
-          const result = await resolved; coverUrls.set(game.id, result);
+          const result = await resolved;
+          if (generation !== requestId) return;
+          coverUrls.set(game.id, result);
           if (result?.url && /^https:\/\/shared\.(akamai|fastly)\.steamstatic\.com\//.test(result.url)) image.src = result.url;
           else { images.set(game.id, false); image.remove(); }
-        } catch (_) { images.set(game.id, false); image.remove(); }
+        } catch (_) { if (generation === requestId) images.set(game.id, false); image.remove(); }
       };
       image.src = coverUrls.get(game.id)?.url || `https://shared.akamai.steamstatic.com/steam/apps/${game.appid}/library_600x900.jpg`;
       item.art.append(image);
@@ -196,8 +200,8 @@
       identity = { account: data.account, revision: data.revision };
       games = (data.games || []).filter(game => !game.form || game.form === 'game').sort((a, b) => Number(!!b.installed) - Number(!!a.installed) || (b.steam_minutes || 0) - (a.steam_minutes || 0));
       loaded = true; filter(); $('orbit-status').textContent = '';
-    } catch (error) { $('orbit-title').textContent = '未读取到游戏库'; $('orbit-status').textContent = error.message; $('orbit-retry').hidden = false; }
-    finally { loading = false; }
+    } catch (error) { if (id === requestId) { $('orbit-title').textContent = '未读取到游戏库'; $('orbit-status').textContent = error.message; $('orbit-retry').hidden = false; } }
+    finally { if (id === requestId) loading = false; }
   }
   function sync() {
     const generated = $('preview-badge').textContent !== '尚未生成';
@@ -256,6 +260,13 @@
     wheel.addEventListener('pointerup', release); wheel.addEventListener('pointercancel', release); wheel.addEventListener('lostpointercapture', () => wheel.classList.remove('is-dragging'));
     $('vault-collection-btn').addEventListener('click', () => view('collection')); $('vault-review-btn').addEventListener('click', () => view('review', true));
     window.addEventListener('organizer-preview-ready', () => { sync(); view('review'); });
+    window.addEventListener('organizer-account-change', () => {
+      requestId++; loading = loaded = false; stop();
+      games = []; filtered = []; identity = {}; images.clear(); coverUrls.clear();
+      index = position = target = velocity = 0; selectedId = null; drag = null;
+      $('orbit-search').value = ''; $('orbit-installed').checked = false;
+      makeCards(); detail(); $('orbit-status').textContent = '正在读取所选账号…';
+    });
     window.addEventListener('organizer-state-change', () => { sync(); if (!visible()) stop(); else load(); radiance.sync(); });
     window.addEventListener('organizer-appearance-change', () => { if (!visible()) stop(); else { paint(); load(); } radiance.sync(); });
     window.addEventListener('organizer-motion-change', () => { stop(); position = target; velocity = 0; paint(); radiance.sync(); });

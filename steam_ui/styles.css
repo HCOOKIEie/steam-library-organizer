@@ -1,4 +1,8 @@
 /* Local system fonts and vector artwork keep the desktop UI fully offline. */
+.account-switch { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11px; color: var(--muted); }
+.account-switch span { white-space: nowrap; }
+.account-switch select { width: 190px; max-width: 36vw; min-height: 26px; padding: 2px 6px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; text-overflow: ellipsis; }
+.account-switch select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 :root {
   color-scheme: light;
   --bg: #f8f9fb;

@@ -537,6 +537,10 @@ class SteamDesktopApp:
         ).pack(anchor="w", pady=(2, 0))
 
         actions = tk.Frame(header, background=COLORS["panel"])
+        self.account_options = []
+        self.account_selector = ttk.Combobox(title_box, state="disabled", width=35)
+        self.account_selector.pack(anchor="w", pady=(5, 0))
+        self.account_selector.bind("<<ComboboxSelected>>", self.switch_account)
         actions.grid(row=0, column=1, sticky="e")
         self.steam_pill = tk.Label(
             actions,
@@ -1091,6 +1095,14 @@ class SteamDesktopApp:
             self.status_var.set("扫描完成，可以选择分类方式并生成预览")
 
     def _apply_state(self, data: dict[str, Any]) -> None:
+        self.account_options = list(data.get("accounts") or [])
+        self.account_selector.configure(values=[
+            f"{item['nickname']} · 尾号 {item['steamid64'][-6:]}"
+            for item in self.account_options
+        ])
+        for index, item in enumerate(self.account_options):
+            if item['steamid64'] == data.get('steamid64'):
+                self.account_selector.current(index)
         previous_account = self.state_data.get("account_id")
         self.state_data = data
         running = data.get("steam_running")
@@ -1148,7 +1160,7 @@ class SteamDesktopApp:
 
         account = data.get("steamid64") or data.get("account_id")
         root = data.get("steam_root") or "本机 Steam"
-        self.account_var.set(f"{root}  ·  账号 {account}" if account else str(root))
+        self.account_var.set(f"{root}  ·  账号尾号 {str(account)[-6:]}" if account else str(root))
 
         collections = data.get("collections") or []
         managed = sum(1 for item in collections if item.get("ours"))
@@ -1637,6 +1649,33 @@ class SteamDesktopApp:
         self._log(f"已打开配置目录：{folder}", "good")
         self.status_var.set("配置目录已打开")
 
+    def switch_account(self, _event=None) -> None:
+        if self.busy_task:
+            return
+        index = self.account_selector.current()
+        if not 0 <= index < len(self.account_options):
+            return
+        selected = self.account_options[index]['steamid64']
+        if selected == self.state_data.get('steamid64'):
+            return
+        self.plan = []
+        self.plan_id = None
+        self.plan_signature = None
+        self.group_vars = {}
+        self._render_empty_preview()
+        self.state_data = {}
+
+        def work():
+            with self.organizer.lock:
+                self.organizer.set_account(selected)
+                return self.organizer.state(refresh_metadata=True)
+
+        def done(data):
+            self._apply_state(data)
+            self._notice("账号已切换并重新扫描，请重新生成分类预览。", "good")
+
+        self._run_task("switch_account", "正在切换账号并重新扫描…", work, done)
+
     def choose_steam_root(self) -> None:
         """Let fallback users recover when automatic Steam detection fails."""
 
@@ -1705,6 +1744,7 @@ class SteamDesktopApp:
         company_enabled = self.mode_vars["developer"].get() or self.mode_vars["publisher"].get()
 
         self._set_enabled(self.choose_root_button, idle)
+        self.account_selector.configure(state="readonly" if idle and self.account_options else "disabled")
         self._set_enabled(self.scan_button, idle)
         self._set_enabled(self.reveal_button, idle and has_state)
         self._set_enabled(self.plan_button, idle and metadata_ready and has_modes)

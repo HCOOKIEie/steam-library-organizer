@@ -275,6 +275,8 @@ _FETCH_COMPATIBILITY_SHIM = r"""
     switch (url.pathname) {
       case '/api/state':
         return jsonResponse(await api.get_state(url.searchParams.get('refresh') === '1'));
+      case '/api/select-account':
+        return jsonResponse(await api.select_account(payload));
       case '/api/plan':
         return jsonResponse(await api.make_plan(payload));
       case '/api/apply':
@@ -442,6 +444,17 @@ class DesktopApi:
                 return self._organizer.state(refresh_metadata=bool(refresh_metadata))
 
         return self._run("扫描 Steam", operation)
+
+    def select_account(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise RuntimeError("账号参数必须是对象")
+
+        def operation():
+            with self._organizer.lock:
+                self._organizer.set_account(payload.get('steamid64'))
+                return self._organizer.state(refresh_metadata=True)
+
+        return self._run("切换 Steam 账号", operation)
 
     def make_plan(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):

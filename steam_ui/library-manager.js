@@ -224,4 +224,10 @@
     $('sync-list').hidden = false; $('editor-save').textContent = '备份并同步'; $('editor').hidden = false; $('editor-save').focus();
   });
   document.addEventListener('organizer-actions-updated', () => { $('open').disabled = isBusy(); });
+  window.addEventListener('organizer-account-change', () => {
+    if (dialog.open) dialog.close();
+    state.data = null; state.folder = '*'; state.selected.clear(); state.editor = null; state.drag = []; $('search').value = '';
+    for (const id of ['list', 'folders', 'target', 'filter-tag']) $(id).replaceChildren();
+    $('editor').hidden = true; $('sync-list').replaceChildren(); $('status').textContent = '';
+  });
 })();

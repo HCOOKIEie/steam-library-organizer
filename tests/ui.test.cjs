@@ -21,6 +21,78 @@ const serverState = () => ({
 });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+const accountList = [
+  { steamid64: '76561198000000001', nickname: '主号 <img src=x onerror=alert(1)>' },
+  { steamid64: '76561198000000002', nickname: '小号' },
+];
+const accountState = (index = 0) => ({ ...serverState(), accounts: accountList, steamid64: accountList[index].steamid64 });
+
+test('account switch shows nicknames and tails, clears old preview before rescanning, and blocks concurrent actions', async t => {
+  let finish, requested;
+  const { $, window, plan, run } = await setup(t, {
+    getState: async () => accountState(),
+    localGames: { select_account: payload => { requested = payload; return new Promise(resolve => { finish = resolve; }); } },
+  });
+  assert.equal($('account-select').options.length, 2);
+  assert.match($('account-select').options[0].textContent, /主号 .*尾号 000001/);
+  assert.equal($('account-select').querySelector('img'), null);
+  await plan();
+  assert.equal($('groups').querySelectorAll('.group').length, 3);
+  $('account-select').value = accountList[1].steamid64;
+  $('account-select').dispatchEvent(new window.Event('change'));
+  assert.equal($('account-select').disabled, true);
+  assert.equal($('groups').children.length, 0);
+  assert.equal($('apply-btn').hidden, true);
+  assert.equal($('plan-btn').disabled, true);
+  assert.equal($('restore-btn').disabled, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(requested)), { steamid64: accountList[1].steamid64 });
+  finish({ ...accountState(1), counts: { ...serverState().counts, library: 1 } });
+  await settle();
+  assert.equal($('account-select').value, accountList[1].steamid64);
+  assert.equal($('stat-scope').textContent, '1');
+  assert.equal($('groups').children.length, 0);
+  assert.equal($('plan-btn').disabled, false);
+  assert.equal($('apply-btn').hidden, true);
+});
+
+test('failed account scanning keeps old plans unusable and allows retry', async t => {
+  const { $, window, plan, run } = await setup(t, {
+    getState: async () => accountState(),
+    localGames: { select_account: async () => { throw new Error('本地配置不可用'); } },
+  });
+  await plan();
+  $('account-select').value = accountList[1].steamid64;
+  $('account-select').dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.equal($('apply-btn').hidden, true);
+  assert.equal($('plan-btn').disabled, true);
+  assert.equal($('restore-btn').disabled, true);
+  assert.equal($('account-select').disabled, false);
+  assert.equal($('account-select').value, accountList[0].steamid64);
+  assert.match($('connection-error-copy').textContent, /本地配置不可用/);
+});
+
+test('account switch discards a late response from the previous account carousel', async t => {
+  let oldResponse, current = 0;
+  const { $, window } = await setup(t, {
+    appearance: 'vault', getState: async () => accountState(),
+    localGames: {
+      select_account: async () => { current = 1; return accountState(1); },
+      manage_library: async () => {
+        if (!current) return new Promise(resolve => { oldResponse = resolve; });
+        const data = managedLibrary(); data.games = [{ ...data.games[0], name: '仅小号游戏' }]; return data;
+      },
+    },
+  });
+  assert.equal(typeof oldResponse, 'function');
+  $('account-select').value = accountList[1].steamid64;
+  $('account-select').dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.equal($('orbit-title').textContent, '仅小号游戏');
+  oldResponse(managedLibrary()); await settle();
+  assert.equal($('orbit-title').textContent, '仅小号游戏');
+});
+
 async function setup(t, { getState, makePlan, apply, localGames, preferences, theme, appearance, motion, particlesPaused, personaPaused, spaceScene, gpu = false, canvas = false, selectionGeometry = false, systemReducedMotion = false, unavailableStorage } = {}) {
   const dom = new JSDOM(html, { url: 'https://organizer.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   t.after(() => dom.window.close());

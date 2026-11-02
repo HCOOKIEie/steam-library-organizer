@@ -425,7 +425,7 @@ def _tidy(text: str) -> str:
 class SteamLibrary:
     """Reads Steam's local state and writes library collections."""
 
-    def __init__(self, root: str | Path = STEAM_DEFAULT, language: str = "schinese"):
+    def __init__(self, root: str | Path = STEAM_DEFAULT, language: str = "schinese", *, steamid64: str | None = None):
         self.root = Path(root)
         self.language = language
         self.write_lock_timeout = WRITE_LOCK_TIMEOUT_SECONDS
@@ -436,38 +436,87 @@ class SteamLibrary:
         self.scan_warnings: list[str] = []
         self.steamid64: str | None = None
         self.account_id: str | None = None
+        self.selected_steamid64 = steamid64
 
     # ---------------------------------------------------------------- account
-    def resolve_account(self) -> str:
+    def accounts(self) -> list[dict]:
+        """List locally usable accounts without changing the selected account."""
         login = self.root / "config" / "loginusers.vdf"
         if not login.exists():
             raise SteamError(f"找不到 loginusers.vdf：{login}")
         text = login.read_text(encoding="utf-8", errors="ignore")
-        blocks = re.findall(r'"(7656119\d{10})"\s*\{(.*?)\n\t\}', text, re.S)
-        if not blocks:
+        # Tokenize KeyValues rather than depending on indentation. Quoted
+        # braces and escaped quotes in nicknames must not split account blocks.
+        tokens = [m.group(0) for m in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]|//[^\n]*', text)
+                  if not m.group(0).startswith('//')]
+        cursor = 0
+
+        def unquote(token):
+            return re.sub(r'\\(["\\])', r'\1', token[1:-1])
+
+        def object_body(depth=0):
+            nonlocal cursor
+            if depth > 8:
+                raise SteamError("loginusers.vdf 层级异常")
+            result = {}
+            while cursor < len(tokens) and tokens[cursor] != '}':
+                key = tokens[cursor]
+                cursor += 1
+                if not key.startswith('"') or cursor >= len(tokens):
+                    raise SteamError("loginusers.vdf 格式异常")
+                value = tokens[cursor]
+                cursor += 1
+                if value == '{':
+                    result[unquote(key)] = object_body(depth + 1)
+                elif value.startswith('"'):
+                    result[unquote(key)] = unquote(value)
+                else:
+                    raise SteamError("loginusers.vdf 格式异常")
+            if depth:
+                if cursor >= len(tokens):
+                    raise SteamError("loginusers.vdf 格式异常")
+                cursor += 1
+            return result
+
+        users = object_body().get('users', {})
+        if not isinstance(users, dict) or not users:
             raise SteamError("loginusers.vdf 中没有找到账号记录")
         usable = []
-        for steamid, body in blocks:
+        for steamid, body in users.items():
+            if not re.fullmatch(r'\d{17}', steamid) or not isinstance(body, dict):
+                continue
             account_id = str(int(steamid) - ACCOUNT_BASE)
+            if not 0 < int(account_id) <= 0xFFFFFFFF:
+                continue
             config_dir = self.root / "userdata" / account_id / "config"
             if not config_dir.is_dir():
                 continue
-            usable.append(
-                (
-                    steamid,
-                    bool(re.search(r'"MostRecent"\s+"1"', body)),
-                    bool(re.search(r'"AutoLogin"\s+"1"', body)),
-                )
-            )
+            name = body.get('PersonaName') or 'Steam 用户'
+            if not isinstance(name, str):
+                name = 'Steam 用户'
+            usable.append({
+                'steamid64': steamid, 'account_id': account_id,
+                'nickname': ''.join(c for c in name if c.isprintable())[:120] or 'Steam 用户',
+                'most_recent': body.get('MostRecent') == '1',
+                'auto_login': body.get('AutoLogin') == '1',
+            })
         if not usable:
             raise SteamError("没有找到包含本地配置的 Steam 账号")
-        self.steamid64 = next(
-            (steamid for steamid, most_recent, _auto in usable if most_recent),
-            next(
-                (steamid for steamid, _recent, auto in usable if auto),
-                usable[0][0],
-            ),
-        )
+        return usable
+
+    def resolve_account(self) -> str:
+        usable = self.accounts()
+        if self.selected_steamid64 is not None:
+            chosen = next((a for a in usable if a['steamid64'] == self.selected_steamid64), None)
+            if chosen is None:
+                raise SteamError("所选 Steam 账号的本地配置已不可用，请重新选择账号；未切换到其他账号")
+        else:
+            chosen = next((a for a in usable if a['most_recent']),
+                          next((a for a in usable if a['auto_login']), usable[0]))
+        self.steamid64 = chosen['steamid64']
+        # Pin even the initial automatic choice. A background Steam login must
+        # never redirect a later scan, import, restore or artwork write.
+        self.selected_steamid64 = self.steamid64
         self.account_id = str(int(self.steamid64) - ACCOUNT_BASE)
         return self.account_id
 

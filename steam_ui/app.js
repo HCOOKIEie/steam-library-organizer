@@ -262,6 +262,7 @@ async function api(path, body) {
   if (bridge) {
     try {
       if (path.startsWith('/api/state')) return await bridge.get_state(path.includes('refresh=1'));
+      if (path === '/api/select-account') return await bridge.select_account(body || {});
       if (path === '/api/plan') return await bridge.make_plan(body || {});
       if (path === '/api/apply') return await bridge.apply(body || {});
       if (path === '/api/restore') return await bridge.restore();
@@ -562,7 +563,17 @@ function renderScanCounts() {
 
 function renderState(data) {
   if (!data?.counts) throw new Error('未能读取有效的 Steam 数据，请重新扫描');
+  if (state.server && (state.server.steam_root !== data.steam_root || state.server.steamid64 !== data.steamid64)) clearAccountView();
   state.server = data;
+  const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  $('account-select').replaceChildren(...accounts.map(account => {
+    const option = document.createElement('option');
+    option.value = account.steamid64;
+    option.textContent = `${account.nickname || 'Steam 用户'} · 尾号 ${String(account.steamid64).slice(-6)}`;
+    return option;
+  }));
+  if (!accounts.length) $('account-select').append(new Option('当前账号', data.steamid64 || ''));
+  $('account-select').value = data.steamid64 || '';
   state.csrfToken = typeof data.csrf_token === 'string' && data.csrf_token
     ? data.csrf_token
     : null;
@@ -1219,6 +1230,65 @@ async function revealFolder() {
   }
 }
 
+function clearAccountView() {
+  state.plan = [];
+  state.planId = null;
+  state.planSummary = null;
+  state.planConfig = null;
+  state.planFresh = false;
+  state.planCommitted = false;
+  state.selected.clear();
+  $('groups').replaceChildren();
+  $('preview-empty').hidden = false;
+  $('preview-panel').classList.remove('has-plan', 'has-preview', 'is-stale');
+  $('stale-banner').hidden = true;
+  $('preview-stats').hidden = true;
+  $('preview-warnings').hidden = true;
+  $('preview-badge').textContent = '尚未生成';
+  $('preview-context').textContent = '确认分类后再写入 Steam。';
+  $('empty-title').textContent = '尚未生成分类';
+  $('empty-copy').textContent = '选择分类方式，再生成预览。';
+  $('preview-search').value = '';
+  filterPreview();
+  $('result-panel').hidden = true;
+  window.dispatchEvent(new Event('organizer-account-change'));
+  document.body.classList.remove('modal-open');
+}
+
+async function switchAccount() {
+  const chosen = $('account-select').value;
+  if (Object.values(state.busy).some(Boolean)) {
+    $('account-select').value = state.server?.steamid64 || '';
+    return;
+  }
+  if (!chosen || chosen === state.server?.steamid64) return;
+  state.busy.root = true;
+  clearAccountView();
+  state.scanReady = false;
+  state.metadataReady = false;
+  state.showAccountId = false;
+  $('privacy-btn').setAttribute('aria-checked', 'false');
+  $('privacy-btn').querySelector('span:last-child').textContent = '临时显示完整账号';
+  ['stat-scope', 'stat-games', 'stat-installed', 'stat-unresolved'].forEach(id => { $(id).textContent = '—'; });
+  setSteamPill('wait', '正在切换账号并重新扫描…');
+  updateActionState();
+  try {
+    const data = await api('/api/select-account', { steamid64: chosen });
+    renderState(data);
+    log('Steam 账号已切换，旧预览已清除，请重新生成预览。', 'good');
+    toast('账号已切换并重新扫描');
+  } catch (error) {
+    $('account-select').value = state.server?.steamid64 || '';
+    $('connection-error').hidden = false;
+    $('connection-error-copy').textContent = error.message;
+    setSteamPill('warn', '账号扫描未完成');
+    toast(error.message, true);
+  } finally {
+    state.busy.root = false;
+    updateActionState();
+  }
+}
+
 async function chooseSteamRoot() {
   if (Object.values(state.busy).some(Boolean)) return;
   state.busy.root = true;
@@ -1227,26 +1297,7 @@ async function chooseSteamRoot() {
   try {
     const data = await api('/api/choose-root', {});
     if (!data) return;
-    state.plan = [];
-    state.planId = null;
-    state.planSummary = null;
-    state.planConfig = null;
-    state.planFresh = false;
-    state.planCommitted = false;
-    state.selected.clear();
-    $('groups').replaceChildren();
-    $('preview-empty').hidden = false;
-    $('preview-panel').classList.remove('has-plan', 'has-preview', 'is-stale');
-    $('stale-banner').hidden = true;
-    $('preview-stats').hidden = true;
-    $('preview-warnings').hidden = true;
-    $('preview-badge').textContent = '尚未生成';
-    $('preview-context').textContent = '确认分类后再写入 Steam。';
-    $('empty-title').textContent = '尚未生成分类';
-    $('empty-copy').textContent = '选择分类方式，再生成预览。';
-    $('preview-search').value = '';
-    filterPreview();
-    $('result-panel').hidden = true;
+    clearAccountView();
     renderState(data.state || data);
     log(`已切换 Steam 目录：${(data.state || data).steam_root}`, 'good');
     toast('Steam 目录已更新');
@@ -1389,6 +1440,7 @@ function updateActionState() {
   $('choose-root-btn').disabled = anyBusy;
   $('connect-steam-btn').disabled = anyBusy;
   $('account-line').disabled = anyBusy;
+  $('account-select').disabled = anyBusy || !state.server?.accounts?.length;
   const configBusy = state.busy.plan || state.busy.apply || state.busy.restore || state.busy.root;
   document.querySelectorAll('.mode, .preset, .seg, .step-btn, #developer-min').forEach((element) => { element.disabled = configBusy; });
   document.querySelectorAll('#scopes input').forEach((element) => {
@@ -1424,6 +1476,7 @@ function boot() {
 
   $('refresh-btn').addEventListener('click', () => refreshState());
   $('account-line').addEventListener('click', chooseSteamRoot);
+  $('account-select').addEventListener('change', switchAccount);
   $('choose-root-btn').addEventListener('click', chooseSteamRoot);
   $('connect-steam-btn').addEventListener('click', chooseSteamRoot);
   $('plan-btn').addEventListener('click', makePlan);
