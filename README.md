@@ -4,7 +4,7 @@
 
 默认流程是：读取数据 → 选择分类规则 → 审阅并勾选预览 → 退出 Steam 后备份写入。默认启用“首字母 + 游戏类型”，也支持条目形式、开发商、发行商、安装状态、最近游玩和游玩时长。新增“游戏系列”，按本地系列资料和中英文名称规则分组。
 
-当前版本为 **v1.2.0**，更新内容见 [CHANGELOG.md](CHANGELOG.md)。旧版 v1.1.0 / v1.1.1 已撤回。Windows 程序统一从 GitHub Releases 下载；仓库保留源码，本地构建产物集中在 `dist/release/`。构建与验收步骤见 [发布检查清单](docs/RELEASE_CHECKLIST.md)。
+当前版本为 **v1.2.1**，更新内容见 [CHANGELOG.md](CHANGELOG.md)。旧版 v1.1.0 / v1.1.1 已撤回。Windows 程序统一从 GitHub Releases 下载；仓库保留源码，本地构建产物集中在 `dist/release/`。构建与验收步骤见 [发布检查清单](docs/RELEASE_CHECKLIST.md)。
 
 ## 下载
 
@@ -164,7 +164,7 @@ Node.js 22 与 jsdom 仅用于开发期的前端回归测试，不会随桌面�
 构建 Windows 发布包：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -Version 1.1.2 -Layout Both
+powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -Version 1.2.1 -Layout Both
 ```
 
 构建机还需安装 Node.js，用于在打包前检查内嵌界面的 JavaScript 语法。脚本会新建 `.venv-release`、安装 `requirements-lock.txt`、运行测试、编译检查 Python、检查 JavaScript、构建推荐的 onedir ZIP 与单文件备选、复制许可文件并生成 SHA-256；同时会删除旧版曾写在 `dist\SteamLibraryOrganizer.exe` 的歧义产物，正式上传只使用 `dist\release\`。发布前仍应检查构建日志与 PyInstaller TOC，确认路径不含 Anaconda、用户级 `site-packages` 或其他工作区。完整步骤见 [发布检查清单](docs/RELEASE_CHECKLIST.md)。

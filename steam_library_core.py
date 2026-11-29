@@ -625,7 +625,7 @@ class SteamLibrary:
         return out
 
     def last_played(self) -> dict[int, int]:
-        """Unix timestamp of the last launch, per app, from localconfig."""
+        """Last launch timestamps from localconfig, including explicit zeros."""
         path = self.config_dir / "localconfig.vdf"
         if not path.exists():
             return {}
@@ -640,7 +640,7 @@ class SteamLibrary:
             re.S,
         ):
             stamp = _read_vdf_value(match.group(2), "LastPlayed")
-            if stamp and stamp.isdigit() and int(stamp) > 0:
+            if stamp and stamp.isdigit():
                 out[int(match.group(1))] = int(stamp)
         return out
 
@@ -1006,6 +1006,8 @@ class SteamLibrary:
                 return ["游玩记录未知"]
             stamp = item.get("last_played") or 0
             if not stamp:
+                if item.get("playtime", 0) > 0:
+                    return ["游玩记录未知"]
                 return ["从未启动"]
             days = max(0, (time.time() - stamp) / 86400)
             if days <= 30:

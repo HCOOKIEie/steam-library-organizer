@@ -251,6 +251,28 @@ class ScopeTests(unittest.TestCase):
         catalog = library.catalog()
         self.assertEqual(set(catalog), {1, 2, 3, 4})
 
+    def test_recent_groups_keep_explicit_zero_separate_from_missing_activity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_steam_root(Path(tmp) / "Steam")
+            library = SteamLibrary(root)
+            cache = library.config_dir / "librarycache"
+            cache.mkdir()
+            for appid in (101, 102, 103, 104):
+                (cache / f"{appid}.json").write_text("{}", encoding="utf-8")
+            (library.config_dir / "localconfig.vdf").write_text(
+                '"apps"\n'
+                '\t\t\t\t\t"101"\n\t\t\t\t\t{ "LastPlayed" "0"\n\t\t\t\t\t}\n'
+                '\t\t\t\t\t"103"\n\t\t\t\t\t{ "LastPlayed" "0" "Playtime" "120"\n\t\t\t\t\t}\n'
+                f'\t\t\t\t\t"104"\n\t\t\t\t\t{{ "LastPlayed" "{int(time.time())}" "Playtime" "0"\n\t\t\t\t\t}}\n',
+                encoding="utf-8",
+            )
+            library._appinfo = {appid: {"name": f"Game {appid}", "type": "Game"} for appid in (101, 102, 103, 104)}
+            groups = library.build_groups(["recent"])
+            self.assertEqual(
+                {group["bucket"]: group["appids"] for group in groups},
+                {"从未启动": [101], "游玩记录未知": [102, 103], "最近一个月": [104]},
+            )
+
     def test_session_owned_name_resolves_missing_appinfo_as_game(self):
         library = SteamLibrary("unused")
         library.local_appids = lambda: set()
